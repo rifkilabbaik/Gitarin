@@ -1,6 +1,10 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  SAMPLE_MIDI_PER_SUARA,
   durasiLangkahMs,
   formatAngka,
   formatBagi,
@@ -10,6 +14,7 @@ import {
   jepitBpm,
   jepitCapo,
   midiSenarChord,
+  pilihSampleTerdekat,
   transposisiNamaNada,
   uraiAngka
 } from '../shared/src/perhitungan.js';
@@ -127,4 +132,30 @@ test('integritas chord, nada dasar, pola bawaan, dan sapuan', () => {
   const atas = jarakSapuanDetik(100, 'atas');
   assert.ok(bawah >= 0.009 && bawah <= 0.024);
   assert.ok(atas < bawah);
+});
+
+test('pemilihan sample terdekat dan rasio pitch', () => {
+  const cocokPas = pilihSampleTerdekat(52, SAMPLE_MIDI_PER_SUARA['akustik-steel']);
+  assert.equal(cocokPas.midiSample, 52);
+  assert.equal(cocokPas.rasioKecepatan, 1);
+
+  const cocokNaik = pilihSampleTerdekat(53, SAMPLE_MIDI_PER_SUARA['akustik-steel']);
+  assert.equal(cocokNaik.midiSample, 52);
+  assert.ok(Math.abs(cocokNaik.rasioKecepatan - Math.pow(2, 1 / 12)) < 1e-6);
+
+  const cocokTurun = pilihSampleTerdekat(54, SAMPLE_MIDI_PER_SUARA['akustik-steel']);
+  assert.equal(cocokTurun.midiSample, 55);
+  assert.ok(Math.abs(cocokTurun.rasioKecepatan - Math.pow(2, -1 / 12)) < 1e-6);
+
+  assert.equal(pilihSampleTerdekat(60, []), null);
+  assert.equal(Object.keys(SAMPLE_MIDI_PER_SUARA).length, 3);
+
+  const akar = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  for (const [suara, daftarMidi] of Object.entries(SAMPLE_MIDI_PER_SUARA)) {
+    for (const midi of daftarMidi) {
+      const berkas = path.join(akar, 'apps/gitarin/public/suara', suara, `${midi}.mp3`);
+      assert.ok(fs.existsSync(berkas), `Sample ${suara}/${midi}.mp3 harus ada`);
+      assert.ok(fs.statSync(berkas).size > 5000, `Sample ${suara}/${midi}.mp3 tidak boleh kosong`);
+    }
+  }
 });

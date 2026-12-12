@@ -112,6 +112,10 @@ export function App() {
     });
   }, [chordAktif, polaAktif, setelan]);
 
+  useEffect(() => {
+    mesinGitar.siapkanSuara(setelan.suara);
+  }, [setelan.suara]);
+
   useEffect(() => () => mesinGitar.berhenti(true), []);
 
   const ubahTampilan = useCallback(

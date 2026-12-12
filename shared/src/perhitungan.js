@@ -2,6 +2,32 @@ export const BATAS_BPM = { min: 40, max: 200, bawaan: 96 };
 export const BATAS_CAPO = { min: 0, max: 7, bawaan: 0 };
 export const NADA_SENAR_STANDAR = [40, 45, 50, 55, 59, 64];
 
+export const SAMPLE_MIDI_PER_SUARA = {
+  'akustik-steel': [40, 43, 46, 49, 52, 55, 58, 61, 64, 67, 70, 73],
+  'akustik-nylon': [40, 44, 47, 50, 52, 55, 57, 61, 64, 68, 71, 74],
+  'elektrik-clean': [40, 42, 45, 48, 51, 54, 57, 60, 63, 66, 69, 72, 75]
+};
+
+export function pilihSampleTerdekat(midiTarget, daftarMidiTersedia) {
+  if (!Number.isFinite(Number(midiTarget)) || !Array.isArray(daftarMidiTersedia) || daftarMidiTersedia.length === 0) {
+    return null;
+  }
+  const target = Number(midiTarget);
+  let terdekat = daftarMidiTersedia[0];
+  let selisihMin = Math.abs(target - terdekat);
+  for (let i = 1; i < daftarMidiTersedia.length; i += 1) {
+    const selisih = Math.abs(target - daftarMidiTersedia[i]);
+    if (selisih < selisihMin) {
+      selisihMin = selisih;
+      terdekat = daftarMidiTersedia[i];
+    }
+  }
+  return {
+    midiSample: terdekat,
+    rasioKecepatan: Math.pow(2, (target - terdekat) / 12)
+  };
+}
+
 const NAMA_NADA = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
 
 export function jepitBpm(nilai) {

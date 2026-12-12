@@ -5,5 +5,5 @@ export default buatKonfigurasiVite({
   namaPendek: 'Gitarin',
   deskripsi: 'Gitar virtual dengan pengatur tempo, pola genjrengan, dan papan chord kustom untuk HP dan laptop.',
   warnaTema: '#D97706',
-  versiCache: 'v1'
+  versiCache: 'v2'
 });

@@ -1,51 +1,61 @@
 import {
+  SAMPLE_MIDI_PER_SUARA,
   durasiLangkahDetik,
   frekuensiMidi,
   jarakSapuanDetik,
-  midiSenarChord
+  midiSenarChord,
+  pilihSampleTerdekat
 } from './perhitungan.js';
 
-const PROFIL_SUARA = {
+const PROFIL_EQ = {
   'akustik-steel': {
-    durasiDetik: 2.5,
-    posisiPetik: 0.19,
-    kecerahan: 0.62,
-    redamanDasar: 0.9964,
-    penguat: 0.95,
-    eqRendahDb: 2.8,
-    eqTengahHz: 2700,
-    eqTengahDb: 2.2,
-    potongAtasHz: 7800
+    potongBawahHz: 85,
+    midRendahHz: 240,
+    midRendahDb: -2.0,
+    cerahHz: 3400,
+    cerahDb: 2.6,
+    penguat: 1.05
   },
   'akustik-nylon': {
-    durasiDetik: 2.2,
-    posisiPetik: 0.28,
-    kecerahan: 0.34,
-    redamanDasar: 0.9946,
-    penguat: 1.0,
-    eqRendahDb: 3.4,
-    eqTengahHz: 1100,
-    eqTengahDb: 1.4,
-    potongAtasHz: 4600
+    potongBawahHz: 80,
+    midRendahHz: 220,
+    midRendahDb: -1.2,
+    cerahHz: 2900,
+    cerahDb: 1.4,
+    penguat: 1.1
   },
   'elektrik-clean': {
-    durasiDetik: 2.9,
-    posisiPetik: 0.24,
-    kecerahan: 0.5,
-    redamanDasar: 0.9974,
-    penguat: 0.9,
-    eqRendahDb: -1.5,
-    eqTengahHz: 1500,
-    eqTengahDb: 2.4,
-    potongAtasHz: 5600
+    potongBawahHz: 90,
+    midRendahHz: 260,
+    midRendahDb: -1.5,
+    cerahHz: 3100,
+    cerahDb: 2.4,
+    penguat: 0.96
   }
 };
 
-function buatBufferDawai(ctx, midi, jenisSuara) {
-  const profil = PROFIL_SUARA[jenisSuara] || PROFIL_SUARA['akustik-steel'];
+function ambilBasisUrl() {
+  const basis = import.meta?.env?.BASE_URL || '/';
+  return basis.endsWith('/') ? basis : `${basis}/`;
+}
+
+function cariOffsetAwal(buffer) {
+  const data = buffer.getChannelData(0);
+  const sr = buffer.sampleRate;
+  const batasCari = Math.min(data.length, Math.floor(sr * 0.25));
+  for (let i = 0; i < batasCari; i += 1) {
+    if (Math.abs(data[i]) > 0.008) {
+      return Math.max(0, (i - Math.floor(sr * 0.0015)) / sr);
+    }
+  }
+  return 0;
+}
+
+function buatBufferCadanganCerah(ctx, midi, jenisSuara) {
   const frekuensi = frekuensiMidi(midi);
   const sr = ctx.sampleRate;
-  const panjang = Math.floor(sr * profil.durasiDetik);
+  const durasi = 4.6;
+  const panjang = Math.floor(sr * durasi);
   const buffer = ctx.createBuffer(1, panjang, sr);
   const data = buffer.getChannelData(0);
 
@@ -55,12 +65,8 @@ function buatBufferDawai(ctx, midi, jenisSuara) {
   const garis = new Float32Array(ukuranTunda + 2);
 
   let rata = 0;
-  let sebelumnya = 0;
-  const alfaEksitasi = 0.22 + profil.kecerahan * 0.58;
   for (let i = 0; i < ukuranTunda; i += 1) {
-    const acak = Math.random() * 2 - 1;
-    sebelumnya = sebelumnya + alfaEksitasi * (acak - sebelumnya);
-    garis[i] = sebelumnya;
+    garis[i] = Math.random() * 2 - 1;
     rata += garis[i];
   }
   rata /= ukuranTunda;
@@ -68,19 +74,19 @@ function buatBufferDawai(ctx, midi, jenisSuara) {
     garis[i] -= rata;
   }
 
-  // Filter sisir posisi petikan agar karakter harmoni senar gitar alami
-  const geserPetik = Math.max(1, Math.floor(ukuranTunda * profil.posisiPetik));
+  const geserPetik = Math.max(1, Math.floor(ukuranTunda * 0.16));
   const salinan = new Float32Array(garis);
   for (let i = 0; i < ukuranTunda; i += 1) {
     const j = (i - geserPetik + ukuranTunda) % ukuranTunda;
-    garis[i] = salinan[i] - 0.62 * salinan[j];
+    garis[i] = salinan[i] - 0.55 * salinan[j];
   }
 
-  const kompensasiTinggi = Math.max(0, (midi - 48) * 0.00009);
-  const redaman = Math.min(0.9985, Math.max(0.988, profil.redamanDasar - kompensasiTinggi));
-  const campur = 0.48 + (1 - profil.kecerahan) * 0.14;
-  const serang = Math.max(1, Math.floor(sr * 0.0028));
-  const ekor = Math.floor(sr * 0.035);
+  // Hitung redaman berbasis durasi target agar senar tinggi dan bass sama-sama panjang
+  const targetT60 = jenisSuara === 'akustik-nylon' ? 4.2 : 5.2;
+  const redaman = Math.min(0.9994, Math.pow(10, -3 / (targetT60 * frekuensi)));
+  const campur = jenisSuara === 'akustik-nylon' ? 0.24 : 0.12;
+  const serang = Math.max(1, Math.floor(sr * 0.002));
+  const ekor = Math.floor(sr * 0.08);
 
   let baca = 0;
   let nilaiAkhir = 0;
@@ -95,36 +101,40 @@ function buatBufferDawai(ctx, midi, jenisSuara) {
     if (i < serang) env = i / serang;
     else if (i > panjang - ekor) env = (panjang - i) / ekor;
 
-    data[i] = interpolated * env * profil.penguat;
+    data[i] = interpolated * env;
     baca = berikutnya;
   }
 
   let puncak = 0.001;
-  for (let i = 0; i < Math.min(panjang, Math.floor(sr * 0.25)); i += 1) {
+  for (let i = 0; i < Math.min(panjang, Math.floor(sr * 0.2)); i += 1) {
     const abs = Math.abs(data[i]);
     if (abs > puncak) puncak = abs;
   }
-  const skala = 0.42 / puncak;
+  const skala = 0.45 / puncak;
   for (let i = 0; i < panjang; i += 1) {
     data[i] *= skala;
   }
 
-  return buffer;
+  return { buffer, offsetAwal: 0 };
 }
 
 function buatBufferMute(ctx) {
   const sr = ctx.sampleRate;
-  const panjang = Math.floor(sr * 0.085);
+  const panjang = Math.floor(sr * 0.09);
   const buffer = ctx.createBuffer(1, panjang, sr);
   const data = buffer.getChannelData(0);
-  let lp = 0;
+
+  let hp = 0;
+  let prev = 0;
   for (let i = 0; i < panjang; i += 1) {
     const t = i / sr;
-    const env = Math.exp(-t * 58) * Math.min(1, i / (sr * 0.002));
+    const env = Math.exp(-t * 52) * Math.min(1, i / (sr * 0.0018));
     const noise = Math.random() * 2 - 1;
-    lp = lp + 0.32 * (noise - lp);
-    const thump = Math.sin(2 * Math.PI * 165 * t) * Math.exp(-t * 45) * 0.45;
-    data[i] = (lp * 0.65 + thump) * env * 0.55;
+    hp = 0.72 * (hp + noise - prev);
+    prev = noise;
+    const klik = Math.sin(2 * Math.PI * 1250 * t) * Math.exp(-t * 90) * 0.28;
+    const bodi = Math.sin(2 * Math.PI * 210 * t) * Math.exp(-t * 42) * 0.32;
+    data[i] = (hp * 0.65 + klik + bodi) * env * 0.58;
   }
   return buffer;
 }
@@ -132,12 +142,14 @@ function buatBufferMute(ctx) {
 class MesinGitar {
   constructor() {
     this.ctx = null;
-    this.cacheDawai = new Map();
+    this.cacheMentah = new Map();
+    this.cacheSample = new Map();
+    this.cacheCadangan = new Map();
+    this.janjiMuat = new Map();
+    this.janjiDekode = new Map();
     this.bufferMute = null;
     this.jalurSuara = null;
-    this.busAktif = null;
-    this.chordBusAktif = null;
-    this.sumberAktif = new Set();
+    this.lapisanAktif = [];
 
     this.sedangBerjalan = false;
     this.timerJadwal = null;
@@ -159,6 +171,7 @@ class MesinGitar {
     this.pendengarGantiChord = null;
     this.antreanVisual = [];
     this.rafId = null;
+    this.tiketMulai = 0;
   }
 
   pastikanAudio() {
@@ -173,6 +186,7 @@ class MesinGitar {
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
+    this.dekodeSuaraTersimpan(this.status.suara);
     return this.ctx;
   }
 
@@ -181,51 +195,54 @@ class MesinGitar {
     const masukan = ctx.createGain();
     masukan.gain.value = 1;
 
-    const eqRendah = ctx.createBiquadFilter();
-    eqRendah.type = 'lowshelf';
-    eqRendah.frequency.value = 130;
+    const potongBawah = ctx.createBiquadFilter();
+    potongBawah.type = 'highpass';
+    potongBawah.Q.value = 0.7;
 
-    const eqTengah = ctx.createBiquadFilter();
-    eqTengah.type = 'peaking';
-    eqTengah.Q.value = 1.1;
+    const eqMidRendah = ctx.createBiquadFilter();
+    eqMidRendah.type = 'peaking';
+    eqMidRendah.Q.value = 1.1;
 
-    const potongAtas = ctx.createBiquadFilter();
-    potongAtas.type = 'lowpass';
+    const eqCerah = ctx.createBiquadFilter();
+    eqCerah.type = 'highshelf';
+
+    const penguatSuara = ctx.createGain();
+    penguatSuara.gain.value = 1;
 
     const kering = ctx.createGain();
-    kering.gain.value = 0.88;
+    kering.gain.value = 0.9;
 
-    // Ruang akustik tipis agar perpindahan chord menyatu bersih tanpa gaung berlebihan
     const tundaKiri = ctx.createDelay(0.1);
-    tundaKiri.delayTime.value = 0.023;
+    tundaKiri.delayTime.value = 0.024;
     const tundaKanan = ctx.createDelay(0.1);
-    tundaKanan.delayTime.value = 0.037;
+    tundaKanan.delayTime.value = 0.039;
     const filterRuang = ctx.createBiquadFilter();
     filterRuang.type = 'lowpass';
-    filterRuang.frequency.value = 2600;
+    filterRuang.frequency.value = 4200;
     const umpanRuang = ctx.createGain();
-    umpanRuang.gain.value = 0.16;
+    umpanRuang.gain.value = 0.14;
     const basah = ctx.createGain();
-    basah.gain.value = 0.14;
+    basah.gain.value = 0.11;
 
     const kompresor = ctx.createDynamicsCompressor();
-    kompresor.threshold.value = -10;
-    kompresor.knee.value = 16;
-    kompresor.ratio.value = 3.5;
-    kompresor.attack.value = 0.004;
-    kompresor.release.value = 0.14;
+    kompresor.threshold.value = -8;
+    kompresor.knee.value = 14;
+    kompresor.ratio.value = 3;
+    kompresor.attack.value = 0.006;
+    kompresor.release.value = 0.16;
 
     const master = ctx.createGain();
-    master.gain.value = 0.88;
+    master.gain.value = 0.96;
 
-    masukan.connect(eqRendah);
-    eqRendah.connect(eqTengah);
-    eqTengah.connect(potongAtas);
+    masukan.connect(potongBawah);
+    potongBawah.connect(eqMidRendah);
+    eqMidRendah.connect(eqCerah);
+    eqCerah.connect(penguatSuara);
 
-    potongAtas.connect(kering);
+    penguatSuara.connect(kering);
     kering.connect(kompresor);
 
-    potongAtas.connect(tundaKiri);
+    penguatSuara.connect(tundaKiri);
     tundaKiri.connect(filterRuang);
     filterRuang.connect(tundaKanan);
     tundaKanan.connect(umpanRuang);
@@ -237,107 +254,246 @@ class MesinGitar {
     kompresor.connect(master);
     master.connect(ctx.destination);
 
-    this.jalurSuara = { masukan, eqRendah, eqTengah, potongAtas, master };
+    this.jalurSuara = { masukan, potongBawah, eqMidRendah, eqCerah, penguatSuara, master };
     this.terapkanEqSuara(this.status.suara);
   }
 
   terapkanEqSuara(jenisSuara) {
     if (!this.jalurSuara || !this.ctx) return;
-    const profil = PROFIL_SUARA[jenisSuara] || PROFIL_SUARA['akustik-steel'];
+    const profil = PROFIL_EQ[jenisSuara] || PROFIL_EQ['akustik-steel'];
     const t = this.ctx.currentTime;
-    this.jalurSuara.eqRendah.gain.setTargetAtTime(profil.eqRendahDb, t, 0.03);
-    this.jalurSuara.eqTengah.frequency.setTargetAtTime(profil.eqTengahHz, t, 0.03);
-    this.jalurSuara.eqTengah.gain.setTargetAtTime(profil.eqTengahDb, t, 0.03);
-    this.jalurSuara.potongAtas.frequency.setTargetAtTime(profil.potongAtasHz, t, 0.03);
+    this.jalurSuara.potongBawah.frequency.setTargetAtTime(profil.potongBawahHz, t, 0.025);
+    this.jalurSuara.eqMidRendah.frequency.setTargetAtTime(profil.midRendahHz, t, 0.025);
+    this.jalurSuara.eqMidRendah.gain.setTargetAtTime(profil.midRendahDb, t, 0.025);
+    this.jalurSuara.eqCerah.frequency.setTargetAtTime(profil.cerahHz, t, 0.025);
+    this.jalurSuara.eqCerah.gain.setTargetAtTime(profil.cerahDb, t, 0.025);
+    this.jalurSuara.penguatSuara.gain.setTargetAtTime(profil.penguat, t, 0.025);
   }
 
-  ambilBufferDawai(midi, jenisSuara) {
-    const kunci = `${jenisSuara}:${midi}`;
-    let buffer = this.cacheDawai.get(kunci);
-    if (!buffer) {
-      buffer = buatBufferDawai(this.ctx, midi, jenisSuara);
-      this.cacheDawai.set(kunci, buffer);
+  async siapkanSuara(jenisSuara) {
+    const daftarMidi = SAMPLE_MIDI_PER_SUARA[jenisSuara];
+    if (!daftarMidi || typeof fetch === 'undefined') return;
+    if (this.janjiMuat.has(jenisSuara)) return this.janjiMuat.get(jenisSuara);
+
+    const basis = ambilBasisUrl();
+    const tugas = Promise.all(
+      daftarMidi.map(async (midi) => {
+        const kunci = `${jenisSuara}:${midi}`;
+        if (this.cacheSample.has(kunci) || this.cacheMentah.has(kunci)) return;
+        try {
+          const res = await fetch(`${basis}suara/${jenisSuara}/${midi}.mp3`);
+          if (!res.ok) return;
+          const arrayBuf = await res.arrayBuffer();
+          this.cacheMentah.set(kunci, arrayBuf);
+          if (this.ctx) {
+            await this.dekodeSatu(kunci);
+          }
+        } catch {
+          // Gunakan cadangan bila jaringan gagal saat offline sebelum cache penuh
+        }
+      })
+    );
+
+    this.janjiMuat.set(jenisSuara, tugas);
+    return tugas;
+  }
+
+  dekodeSatu(kunci) {
+    if (!this.ctx || this.cacheSample.has(kunci)) return Promise.resolve();
+    if (this.janjiDekode.has(kunci)) return this.janjiDekode.get(kunci);
+    const mentah = this.cacheMentah.get(kunci);
+    if (!mentah) return Promise.resolve();
+
+    const tugas = (async () => {
+      try {
+        const salinan = mentah.slice(0);
+        const buffer = await this.ctx.decodeAudioData(salinan);
+        this.cacheSample.set(kunci, {
+          buffer,
+          offsetAwal: cariOffsetAwal(buffer)
+        });
+        this.cacheMentah.delete(kunci);
+      } catch {
+        // Abaikan bila berkas rusak
+      } finally {
+        this.janjiDekode.delete(kunci);
+      }
+    })();
+
+    this.janjiDekode.set(kunci, tugas);
+    return tugas;
+  }
+
+  async dekodeSuaraTersimpan(jenisSuara) {
+    if (!this.ctx) return;
+    const daftarMidi = SAMPLE_MIDI_PER_SUARA[jenisSuara] || [];
+    const janji = [];
+    for (const midi of daftarMidi) {
+      const kunci = `${jenisSuara}:${midi}`;
+      if (this.cacheMentah.has(kunci) && !this.cacheSample.has(kunci)) {
+        janji.push(this.dekodeSatu(kunci));
+      }
     }
-    return buffer;
+    if (janji.length > 0) {
+      await Promise.all(janji);
+    }
   }
 
-  redamBusLama(waktuMulai, konstantaDetik = 0.024) {
-    if (!this.busAktif || !this.ctx) return;
-    const busLama = this.busAktif;
-    const daftarSumber = Array.from(busLama.sumber);
-    this.busAktif = null;
-    this.chordBusAktif = null;
+  suaraSudahSiap(jenisSuara) {
+    const daftarMidi = SAMPLE_MIDI_PER_SUARA[jenisSuara] || [];
+    return daftarMidi.length > 0 && daftarMidi.every((m) => this.cacheSample.has(`${jenisSuara}:${m}`));
+  }
 
-    const waktuAman = Math.max(this.ctx.currentTime, waktuMulai, busLama.waktuMulai || 0);
-    busLama.gain.gain.cancelScheduledValues(waktuAman);
-    busLama.gain.gain.setTargetAtTime(0.0001, waktuAman, konstantaDetik);
+  async pastikanSampleSiap(jenisSuara) {
+    if (this.suaraSudahSiap(jenisSuara)) return;
+    await this.siapkanSuara(jenisSuara);
+    await this.dekodeSuaraTersimpan(jenisSuara);
+  }
 
-    const waktuHenti = waktuAman + konstantaDetik * 6 + 0.04;
-    for (const sumber of daftarSumber) {
+  ambilSampleNada(midiTarget, jenisSuara) {
+    const daftarMidi = SAMPLE_MIDI_PER_SUARA[jenisSuara] || SAMPLE_MIDI_PER_SUARA['akustik-steel'];
+    const cocok = pilihSampleTerdekat(midiTarget, daftarMidi);
+    if (cocok) {
+      const kunci = `${jenisSuara}:${cocok.midiSample}`;
+      const sample = this.cacheSample.get(kunci);
+      if (sample) {
+        return {
+          buffer: sample.buffer,
+          offsetAwal: sample.offsetAwal,
+          rasioKecepatan: cocok.rasioKecepatan
+        };
+      }
+    }
+
+    const kunciCadangan = `${jenisSuara}:${midiTarget}`;
+    let cadangan = this.cacheCadangan.get(kunciCadangan);
+    if (!cadangan) {
+      cadangan = buatBufferCadanganCerah(this.ctx, midiTarget, jenisSuara);
+      this.cacheCadangan.set(kunciCadangan, cadangan);
+    }
+    return {
+      buffer: cadangan.buffer,
+      offsetAwal: cadangan.offsetAwal,
+      rasioKecepatan: 1
+    };
+  }
+
+  bersihkanLapisanSelesai() {
+    this.lapisanAktif = this.lapisanAktif.filter((l) => l.sumber.size > 0);
+  }
+
+  redamLapisan(lapisan, waktuMulai, konstantaDetik = 0.036) {
+    if (!lapisan || lapisan.sedangRedam || !this.ctx) return;
+    lapisan.sedangRedam = true;
+    const waktuAman = Math.max(this.ctx.currentTime, waktuMulai, lapisan.waktuMulai || 0);
+    lapisan.gain.gain.cancelScheduledValues(waktuAman);
+    lapisan.gain.gain.setTargetAtTime(0.0001, waktuAman, konstantaDetik);
+
+    const waktuHenti = waktuAman + konstantaDetik * 6 + 0.06;
+    for (const sumber of Array.from(lapisan.sumber)) {
       try {
         sumber.stop(waktuHenti);
       } catch {
-        // Sumber sudah berhenti secara alami
+        // Sumber sudah berhenti
       }
     }
   }
 
-  buatBusBaru(chordId, waktuMulai) {
+  redamSemuaLapisan(waktuMulai, konstantaDetik = 0.036) {
+    const daftar = this.lapisanAktif;
+    this.lapisanAktif = [];
+    for (const lapisan of daftar) {
+      this.redamLapisan(lapisan, waktuMulai, konstantaDetik);
+    }
+  }
+
+  kelolaLapisanSaatGenjreng(chordKunci, waktuMulai, adalahPetikan) {
+    this.bersihkanLapisanSelesai();
+
+    const sisaSama = [];
+    for (const lapisan of this.lapisanAktif) {
+      if (lapisan.chordKunci !== chordKunci) {
+        // Pindah ke chord berbeda: redam chord lama secara halus agar transisi bersih
+        this.redamLapisan(lapisan, waktuMulai, 0.036);
+      } else {
+        sisaSama.push(lapisan);
+      }
+    }
+    this.lapisanAktif = sisaSama;
+
+    if (adalahPetikan && this.lapisanAktif.length > 0) {
+      return this.lapisanAktif[this.lapisanAktif.length - 1];
+    }
+
+    // Pada chord yang sama, biarkan dering lama menyatu sambil menurunkannya sedikit agar tetap jernih
     const waktuAman = Math.max(this.ctx.currentTime, waktuMulai);
+    for (const lapisan of this.lapisanAktif) {
+      const target = Math.max(0.28, (lapisan.level || 1) * 0.68);
+      lapisan.level = target;
+      lapisan.gain.gain.setTargetAtTime(target, waktuAman, 0.045);
+    }
+
+    while (this.lapisanAktif.length >= 3) {
+      const tertua = this.lapisanAktif.shift();
+      this.redamLapisan(tertua, waktuMulai, 0.045);
+    }
+
     const gain = this.ctx.createGain();
     gain.gain.setValueAtTime(1, waktuAman);
     gain.connect(this.jalurSuara.masukan);
-    const bus = { gain, sumber: new Set(), waktuMulai: waktuAman };
-    this.busAktif = bus;
-    this.chordBusAktif = chordId;
-    return bus;
+    const baru = {
+      chordKunci,
+      gain,
+      sumber: new Set(),
+      waktuMulai: waktuAman,
+      level: 1,
+      sedangRedam: false
+    };
+    this.lapisanAktif.push(baru);
+    return baru;
   }
 
-  hangatkanChord(daftarChord) {
-    if (!this.ctx || !Array.isArray(daftarChord)) return;
-    for (const chord of daftarChord) {
-      if (!chord) continue;
-      const daftarMidi = midiSenarChord(chord.fret, this.status.capo);
-      for (const midi of daftarMidi) {
-        if (midi !== null) {
-          this.ambilBufferDawai(midi, this.status.suara);
-        }
-      }
-    }
-  }
-
-  bunyikanSenar(bus, midi, waktu, volume) {
+  bunyikanSenar(lapisan, midi, waktu, volume) {
+    const sample = this.ambilSampleNada(midi, this.status.suara);
     const sumber = this.ctx.createBufferSource();
-    sumber.buffer = this.ambilBufferDawai(midi, this.status.suara);
+    sumber.buffer = sample.buffer;
+    sumber.playbackRate.setValueAtTime(sample.rasioKecepatan, waktu);
+
+    const durasiTersedia = Math.max(0.5, (sample.buffer.duration - sample.offsetAwal) / sample.rasioKecepatan);
+    const durasiMain = Math.min(5.2, durasiTersedia);
 
     const gainSenar = this.ctx.createGain();
-    gainSenar.gain.setValueAtTime(volume, waktu);
+    gainSenar.gain.setValueAtTime(0.0001, waktu);
+    gainSenar.gain.linearRampToValueAtTime(volume, waktu + 0.004);
+    if (durasiMain > 0.35) {
+      gainSenar.gain.setValueAtTime(volume, waktu + durasiMain - 0.25);
+      gainSenar.gain.exponentialRampToValueAtTime(0.0001, waktu + durasiMain);
+    }
 
     sumber.connect(gainSenar);
-    gainSenar.connect(bus.gain);
+    gainSenar.connect(lapisan.gain);
 
-    bus.sumber.add(sumber);
-    this.sumberAktif.add(sumber);
+    lapisan.sumber.add(sumber);
     sumber.onended = () => {
-      bus.sumber.delete(sumber);
-      this.sumberAktif.delete(sumber);
+      lapisan.sumber.delete(sumber);
     };
-    sumber.start(waktu);
+    sumber.start(waktu, sample.offsetAwal);
+    sumber.stop(waktu + durasiMain + 0.02);
   }
 
-  jadwalkanGenjreng(chord, arah, waktuMulai, aksen = 0.9) {
+  jadwalkanGenjreng(chord, arah, waktuMulai, aksen = 0.92) {
     const ctx = this.pastikanAudio();
     if (!ctx || !chord) return;
 
     const waktu = Math.max(ctx.currentTime + 0.005, waktuMulai);
 
     if (arah === 'mute') {
-      this.redamBusLama(waktu, 0.016);
+      this.redamSemuaLapisan(waktu, 0.014);
       if (!this.bufferMute) this.bufferMute = buatBufferMute(ctx);
       const sumber = ctx.createBufferSource();
       sumber.buffer = this.bufferMute;
       const gain = ctx.createGain();
-      gain.gain.setValueAtTime(0.85 * aksen, waktu);
+      gain.gain.setValueAtTime(0.9 * aksen, waktu);
       sumber.connect(gain);
       gain.connect(this.jalurSuara.masukan);
       sumber.start(waktu);
@@ -351,14 +507,11 @@ class MesinGitar {
 
     if (senarAktif.length === 0) return;
 
-    if (arah.startsWith('petik-')) {
-      // Pada petikan, biarkan senar di chord sama saling berdering agar transisi tidak kering
-      let bus = this.busAktif;
-      if (!bus || this.chordBusAktif !== `${chord.id}:${this.status.capo}`) {
-        this.redamBusLama(waktu, 0.02);
-        bus = this.buatBusBaru(`${chord.id}:${this.status.capo}`, waktu);
-      }
+    const chordKunci = `${chord.id}:${this.status.capo}:${this.status.suara}`;
+    const adalahPetikan = arah.startsWith('petik-');
+    const lapisan = this.kelolaLapisanSaatGenjreng(chordKunci, waktu, adalahPetikan);
 
+    if (adalahPetikan) {
       let target = senarAktif[0];
       if (arah === 'petik-bass') {
         target = senarAktif.find((s) => s.indeks === chord.senarBass) || senarAktif[0];
@@ -369,14 +522,9 @@ class MesinGitar {
       } else if (arah === 'petik-1') {
         target = senarAktif.find((s) => s.indeks === 5) || senarAktif[senarAktif.length - 1];
       }
-
-      this.bunyikanSenar(bus, target.midi, waktu, 0.56 * aksen);
+      this.bunyikanSenar(lapisan, target.midi, waktu, 0.72 * aksen);
       return;
     }
-
-    // Crossfade halus untuk genjrengan baru agar bebas klik dan tidak terputus mendadak
-    this.redamBusLama(waktu, 0.022);
-    const bus = this.buatBusBaru(`${chord.id}:${this.status.capo}`, waktu);
 
     const urutan = arah === 'atas'
       ? [...senarAktif].slice(-Math.min(5, senarAktif.length)).reverse()
@@ -387,11 +535,11 @@ class MesinGitar {
 
     urutan.forEach((item, posisi) => {
       const waktuSenar = waktu + posisi * jedaSenar;
-      const bobotBass = arah === 'bawah'
-        ? 1 - (posisi / Math.max(1, jumlah)) * 0.16
-        : 0.88 - (posisi / Math.max(1, jumlah)) * 0.14;
-      const vol = (0.36 / Math.sqrt(jumlah / 4)) * aksen * bobotBass;
-      this.bunyikanSenar(bus, item.midi, waktuSenar, vol);
+      const bobot = arah === 'bawah'
+        ? 0.96 - (posisi / Math.max(1, jumlah)) * 0.1
+        : 0.88 - (posisi / Math.max(1, jumlah)) * 0.12;
+      const vol = (0.48 / Math.sqrt(jumlah / 4)) * aksen * bobot;
+      this.bunyikanSenar(lapisan, item.midi, waktuSenar, vol);
     });
   }
 
@@ -402,7 +550,7 @@ class MesinGitar {
     osc.type = 'triangle';
     osc.frequency.setValueAtTime(ketukanPertama ? 1040 : 740, waktu);
     gain.gain.setValueAtTime(0.001, waktu);
-    gain.gain.linearRampToValueAtTime(ketukanPertama ? 0.16 : 0.095, waktu + 0.003);
+    gain.gain.linearRampToValueAtTime(ketukanPertama ? 0.15 : 0.09, waktu + 0.003);
     gain.gain.exponentialRampToValueAtTime(0.0001, waktu + 0.036);
     osc.connect(gain);
     gain.connect(this.ctx.destination);
@@ -415,7 +563,12 @@ class MesinGitar {
     Object.assign(this.status, bagian);
     if (suaraBerubah) {
       this.terapkanEqSuara(this.status.suara);
+      this.siapkanSuara(this.status.suara);
     }
+  }
+
+  hangatkanChord() {
+    this.siapkanSuara(this.status.suara);
   }
 
   pilihChord(chord) {
@@ -428,15 +581,26 @@ class MesinGitar {
     this.status.chordAntre = null;
   }
 
-  genjrengSekali(chord, arah = 'bawah') {
+  async genjrengSekali(chord, arah = 'bawah') {
     const ctx = this.pastikanAudio();
     if (!ctx || !chord) return;
-    this.jadwalkanGenjreng(chord, arah, ctx.currentTime + 0.008, 0.96);
+    const suaraTarget = this.status.suara;
+    if (!this.suaraSudahSiap(suaraTarget)) {
+      await this.pastikanSampleSiap(suaraTarget);
+    }
+    this.jadwalkanGenjreng(chord, arah, ctx.currentTime + 0.008, 0.98);
   }
 
-  mulai(pendengarLangkah, pendengarGantiChord) {
+  async mulai(pendengarLangkah, pendengarGantiChord) {
     const ctx = this.pastikanAudio();
     if (!ctx || !this.status.pola || !this.status.chord) return;
+
+    const tiket = ++this.tiketMulai;
+    const suaraTarget = this.status.suara;
+    if (!this.suaraSudahSiap(suaraTarget)) {
+      await this.pastikanSampleSiap(suaraTarget);
+      if (tiket !== this.tiketMulai) return;
+    }
 
     this.berhenti(false);
     this.pendengarLangkah = pendengarLangkah;
@@ -508,6 +672,7 @@ class MesinGitar {
   }
 
   berhenti(redamSuara = true) {
+    this.tiketMulai += 1;
     this.sedangBerjalan = false;
     if (this.timerJadwal) {
       window.clearInterval(this.timerJadwal);
@@ -520,7 +685,8 @@ class MesinGitar {
     this.antreanVisual = [];
     this.status.chordAntre = null;
     if (redamSuara && this.ctx) {
-      this.redamBusLama(this.ctx.currentTime, 0.032);
+      // Saat berhenti, biarkan dering meredup perlahan agar tidak terputus kasar
+      this.redamSemuaLapisan(this.ctx.currentTime, 0.08);
     }
   }
 }
